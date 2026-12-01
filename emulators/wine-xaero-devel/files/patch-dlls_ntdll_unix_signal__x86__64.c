@@ -1,6 +1,6 @@
---- dlls/ntdll/unix/signal_x86_64.c.orig
-+++ dlls/ntdll/unix/signal_x86_64.c
-@@ -203,7 +203,9 @@
+--- dlls/ntdll/unix/signal_x86_64.c.orig	2026-11-27 12:45:50.000000000 -0800
++++ dlls/ntdll/unix/signal_x86_64.c	2026-11-30 14:21:11.982047000 -0800
+@@ -203,7 +203,9 @@ __ASM_GLOBAL_FUNC( modify_ldt,
  
  #elif defined(__FreeBSD__) || defined (__FreeBSD_kernel__)
  
@@ -10,7 +10,7 @@
  #include <machine/trap.h>
  
  #define RAX_sig(context)     ((context)->uc_mcontext.mc_rax)
-@@ -233,7 +235,7 @@
+@@ -233,7 +235,7 @@ __ASM_GLOBAL_FUNC( modify_ldt,
  #define TRAP_sig(context)    ((context)->uc_mcontext.mc_trapno)
  #define ERROR_sig(context)   ((context)->uc_mcontext.mc_err)
  #define FPU_sig(context)     ((void *)((context)->uc_mcontext.mc_fpstate))
@@ -19,10 +19,11 @@
  
  #elif defined(__NetBSD__)
  
-@@ -497,6 +499,106 @@
+@@ -496,7 +498,107 @@ static LONG syscall_dispatch_enabled = TRUE;
+ static unsigned int xstate_size = sizeof(XSAVE_AREA_HEADER);
  static UINT64 xstate_extended_features;
  static LONG syscall_dispatch_enabled = TRUE;
- 
++
 +#ifdef __FreeBSD__
 +#ifndef SIGSYS_DISPATCH
 +#define SIGSYS_DISPATCH 1
@@ -45,7 +46,7 @@
 +    {0x0d, ~0u, NtSetInformationThread},
 +    {0x36, ~0u, NtQuerySystemInformation},
 +    {0x0f3, ~0u, NtGetContextThread},
-+
+ 
 +    /* Basic File & Memory I/O */
 +    {0x33, ~0u, NtOpenFile},
 +    {0x55, ~0u, NtCreateFile},
@@ -126,7 +127,7 @@
  static inline struct thread_data *get_current_thread_data(void)
  {
      unsigned long rsp;
-@@ -855,7 +957,7 @@
+@@ -855,7 +957,7 @@ static void save_context( struct thread_data *data, st
          context->ContextFlags |= CONTEXT_FLOATING_POINT;
          memcpy( &context->FltSave, FPU_sig(sigcontext), sizeof(context->FltSave) );
          context->MxCsr = context->FltSave.MxCsr;
@@ -135,7 +136,7 @@
          {
              /* xcontext and sigcontext are both on the signal stack, so we can
               * just reference sigcontext without overflowing 32 bit XState.Offset */
-@@ -893,7 +995,9 @@
+@@ -893,7 +995,9 @@ static void fixup_frame_fpu_state( struct syscall_fram
      if (user_shared_data->XState.CompactionEnabled)
          frame->xstate.CompactionMask = 0x8000000000000000 | user_shared_data->XState.EnabledFeatures;
  
@@ -145,7 +146,7 @@
      memcpy( &xsave, FPU_sig(sigcontext), sizeof(xsave) );
      memcpy( &xsave.XmmRegisters[6], &frame->xsave.XmmRegisters[6], 10 * sizeof(*xsave.XmmRegisters) );
      xsave.MxCsr = frame->xsave.MxCsr;
-@@ -1670,6 +1774,9 @@
+@@ -1670,6 +1774,9 @@ __ASM_GLOBAL_FUNC( user_mode_callback_return,
  extern void DECLSPEC_NORETURN user_mode_callback_return( void *ret_ptr, ULONG ret_len,
                                                           NTSTATUS status, TEB *teb );
  __ASM_GLOBAL_FUNC( user_mode_callback_return,
@@ -155,7 +156,7 @@
                     "movq 0x378(%rcx),%r10\n\t" /* thread_data->syscall_frame */
                     "movq 0xa0(%r10),%r11\n\t"  /* frame->prev_frame */
                     "movq %r11,0x378(%rcx)\n\t" /* syscall_frame = prev_frame */
-@@ -2570,7 +2677,7 @@
+@@ -2609,7 +2716,7 @@ static void usr1_handler( int signal, siginfo_t *sigin
  }
  
  
@@ -164,11 +165,14 @@
  /**********************************************************************
   *		sigsys_handler
   *
-@@ -2583,8 +2690,34 @@
+@@ -2620,16 +2727,101 @@ static void sigsys_handler( int signal, siginfo_t *sig
+ {
      ucontext_t *sigcontext = _sigcontext;
      struct thread_data *data = init_handler( sigcontext );
-     struct syscall_frame *frame = get_syscall_frame( data );
-+#if defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
++#ifdef __FreeBSD__
++    struct syscall_frame *frame = get_syscall_frame( data );
++    ULONG64 fbsd_rip;
+ 
 +    /* Arrived in BLOCK state (SUD intercepted Windows PE syscall stub).
 +     * Set ALLOW immediately so any syscall in C code below is not re-intercepted,
 +     * then restore pthread fsbase before any TLS-dependent code runs. */
@@ -194,20 +198,13 @@
 +        }
 +    }
 +#endif
- 
--    TRACE_(seh)("SIGSYS, rax %#lx, rip %#lx.\n", (long)RAX_sig(sigcontext), (long)RIP_sig(sigcontext));
-+   TRACE_(seh)("SIGSYS, rax %#lx, rip %#lx.\n", (unsigned long)RAX_sig(sigcontext),(unsigned long)RIP_sig(sigcontext));
- 
++
  #ifdef __linux__
      if (!syscall_dispatch_enabled)
-@@ -2593,10 +2726,56 @@
+     {
+         prctl( PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0, 0, 0 );
          RIP_sig(sigcontext) -= 2;  /* retry the syscall */
-         return;
-     }
-+#elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
-+    {
-+        struct amd64_thread_data *thread_data = amd64_thread_data( data );
-+        thread_data->syscall_dispatch = 0; /* SYSCALL_DISPATCH_FILTER_ALLOW */
++        return;
 +    }
 +#endif
 +
@@ -247,21 +244,36 @@
 +    }
 +    else
 +    {
++        /* Not a SUD interception: we forced ALLOW above, so put BLOCK back if we
++         * are returning to Windows code (leave_handler() does not do this on FreeBSD). */
++        struct amd64_thread_data *amd64_data = amd64_thread_data( data );
++        if (amd64_data &&
++            !is_inside_signal_stack( data, (void *)RSP_sig(sigcontext) ) &&
++            !is_inside_syscall( data, RSP_sig(sigcontext) ))
++            amd64_data->syscall_dispatch = 1;  /* SYSCALL_DISPATCH_FILTER_BLOCK */
 +        leave_handler( data, sigcontext );
-+        return;
-+    }
+         return;
+     }
++    fbsd_rip = RIP_sig(sigcontext);
  #endif
- 
-     frame->rip = RIP_sig(sigcontext) + 0xb;
--    frame->rcx = RIP_sig(sigcontext);
-+    frame->rcx = RIP_sig(sigcontext) + 0xa; /* Windows stub: syscall insn ends at byte 10 */
-     frame->eflags = EFL_sig(sigcontext);
-     frame->restore_flags = 0;
-     if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
-@@ -2756,6 +2935,98 @@
++
+     handle_syscall_opcode( _sigcontext, data );
++
++#ifdef __FreeBSD__
++    /* Windows stub: syscall insn ends at byte 10 (handle_syscall_opcode
++     * defaults to the unmodified RIP, which is correct for Linux/int 0x2e) */
++    frame->rcx = fbsd_rip + 0xa;
++#endif
  }
  #endif
  
+@@ -2775,6 +2967,98 @@ static int libc_addr_cb( struct dl_phdr_info *info, si
+     libc_size = size;
+     TRACE_(seh)( "found signal trampoline in %s\n", info->dlpi_name);
+     return 1;
++}
++#endif
++
 +#ifdef __FreeBSD__
 +static __siginfohandler_t *libthr_signal_handlers[_SIG_MAXSIG];
 +
@@ -351,13 +363,10 @@
 +    }
 +
 +    return 0;
-+}
-+#endif
-+
- /**********************************************************************
-  *		signal_init_process
-  */
-@@ -2811,7 +3082,7 @@
+ }
+ #endif
+ 
+@@ -2833,7 +3117,7 @@ void signal_init_process( TEB *teb )
      if (sigaction( SIGSEGV, &sig_act, NULL ) == -1) goto error;
      if (sigaction( SIGILL, &sig_act, NULL ) == -1) goto error;
      if (sigaction( SIGBUS, &sig_act, NULL ) == -1) goto error;
@@ -366,7 +375,7 @@
      sig_act.sa_sigaction = sigsys_handler;
      if (sigaction( SIGSYS, &sig_act, NULL ) == -1) goto error;
  #endif
-@@ -2834,6 +3105,28 @@
+@@ -2856,6 +3140,28 @@ void signal_init_process( TEB *teb )
      }
  #endif
  
@@ -395,7 +404,7 @@
      return;
  
   error:
-@@ -2870,6 +3163,12 @@
+@@ -2892,6 +3198,12 @@ void init_syscall_frame( LPTHREAD_START_ROUTINE entry,
  #elif defined (__FreeBSD__) || defined (__FreeBSD_kernel__)
      amd64_set_gsbase( teb );
      amd64_get_fsbase( &thread_data->pthread_teb );
@@ -408,7 +417,7 @@
  #elif defined(__NetBSD__)
      sysarch( X86_64_SET_GSBASE, &teb );
  #elif defined (__APPLE__)
-@@ -2992,6 +3291,9 @@
+@@ -3015,6 +3327,9 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
                     __ASM_CFI(".cfi_adjust_cfa_offset -8\n\t")
                     "movl $0,0xb4(%rcx)\n\t"        /* frame->restore_flags */
                     __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_prolog_end") ":\n\t"
@@ -418,7 +427,7 @@
                     "movq %rbx,0x08(%rcx)\n\t"
                     __ASM_CFI_REG_IS_AT1(rbx, rcx, 0x08)
                     "movq %rdx,0x18(%rcx)\n\t"
-@@ -3344,6 +3646,9 @@
+@@ -3367,6 +3682,9 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
                     __ASM_CFI_REG_IS_AT2(rip, rcx, 0xf0,0x00)
                     "movl $0x20000,0xb4(%rcx)\n\t"  /* frame->restore_flags <- RESTORE_FLAGS_INCOMPLETE_FRAME_CONTEXT */
                     __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") ":\n\t"
