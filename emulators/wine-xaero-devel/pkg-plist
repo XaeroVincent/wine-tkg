@@ -397,6 +397,8 @@ include/wine/windows/d2d1effects_1.h
 include/wine/windows/d2d1effects_1.idl
 include/wine/windows/d2d1effects_2.h
 include/wine/windows/d2d1effects_2.idl
+include/wine/windows/d2d1svg.h
+include/wine/windows/d2d1svg.idl
 include/wine/windows/d2dbasetypes.h
 include/wine/windows/d2derr.h
 include/wine/windows/d3d.h

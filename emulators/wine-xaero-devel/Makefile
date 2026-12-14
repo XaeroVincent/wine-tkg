@@ -1,7 +1,7 @@
 PORTNAME=	wine
-DISTVERSION=	11.23
+DISTVERSION=	12.0-rc2
 CATEGORIES=	emulators
-MASTER_SITES=	https://dl.winehq.org/wine/source/11.x/
+MASTER_SITES=	https://dl.winehq.org/wine/source/12.0/
 PKGNAMESUFFIX=	-xaero-devel${FLAVOR:N${FLAVORS:[1]}:C/.+/-${FLAVOR}/}
 
 MAINTAINER=	tmp386@live.com
